@@ -66,6 +66,22 @@ export async function addLocation(formData: FormData, tripId: string) {
     throw new Error("Not authenticated");
   }
 
+  const dbUser = await prisma.user.findUnique({
+    where: { clerkUserId: userId },
+    select: { id: true },
+  });
+  if (!dbUser) {
+    throw new Error("User record not found");
+  }
+
+  const trip = await prisma.trip.findUnique({
+    where: { id: tripId },
+    select: { id: true, userId: true },
+  });
+  if (!trip || trip.userId !== dbUser.id) {
+    throw new Error("Forbidden: you do not own this trip");
+  }
+
   // ✅ Get Clerk user details (email for Nominatim)
   const user = await currentUser();
   const email = user?.emailAddresses[0]?.emailAddress || "default@example.com";

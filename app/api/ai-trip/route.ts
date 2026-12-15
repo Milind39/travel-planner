@@ -1,12 +1,59 @@
 // app/api/aitrip/route.ts
 import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
 
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 10;
+const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(userId: string): boolean {
+  const now = Date.now();
+  const entry = rateLimitMap.get(userId);
+  if (!entry || now >= entry.resetAt) {
+    rateLimitMap.set(userId, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= RATE_LIMIT_MAX) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
 export async function POST(req: Request) {
   try {
-    const { destination, startDate, endDate, interests } = await req.json();
+    const { userId } = await auth();
+    if (!userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!checkRateLimit(userId)) {
+      return NextResponse.json(
+        { error: "Too many requests. Please try again shortly." },
+        { status: 429 }
+      );
+    }
+    if (!process.env.GEMINI_API_KEY) {
+      return NextResponse.json(
+        { error: "AI service not configured" },
+        { status: 503 }
+      );
+    }
+
+    const body = await req.json();
+    const destination = String(body?.destination ?? "").slice(0, 120).trim();
+    const startDate = String(body?.startDate ?? "").slice(0, 40).trim();
+    const endDate = String(body?.endDate ?? "").slice(0, 40).trim();
+    const interests = String(body?.interests ?? "").slice(0, 300).trim();
+
+    if (!destination || !startDate || !endDate) {
+      return NextResponse.json(
+        { error: "Missing required trip parameters" },
+        { status: 400 }
+      );
+    }
 
     const prompt = `
     You are a travel planner.  
